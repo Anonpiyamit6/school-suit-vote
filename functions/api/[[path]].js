@@ -30,6 +30,7 @@ export async function onRequest({ request, env, params }) {
       case 'GET admin':         await requireAdmin(request, env); return reply(adminView(await callSheet(env, { action: 'summary' })));
       case 'POST options':      await requireAdmin(request, env); return await addOption(request, env);
       case 'POST options/hide': await requireAdmin(request, env); return await setHidden(request, env);
+      case 'POST voting':       await requireAdmin(request, env); return await setClosed(request, env);
       default: throw new ApiError(404, 'ไม่พบ API นี้');
     }
   } catch (err) {
@@ -117,6 +118,14 @@ async function setHidden(request, env) {
   return reply(adminView(data));
 }
 
+async function setClosed(request, env) {
+  const { closed } = await readJson(request);
+  if (typeof closed !== 'boolean') throw new ApiError(400, 'ข้อมูลที่ส่งมาไม่ถูกต้อง');
+  const data = await callSheet(env, { action: 'setClosed', closed });
+  await cacheResults(request, publicView(data));
+  return reply(adminView(data));
+}
+
 async function uploadImage(env, file, label) {
   if (!env.IMGBB_API_KEY) throw new ApiError(500, 'ยังไม่ได้ตั้งค่า IMGBB_API_KEY ใน Cloudflare โปรดใช้แบบวางลิงก์แทน');
   if (!file.type.startsWith('image/')) throw new ApiError(400, `${label}ไม่ใช่ไฟล์รูปภาพ`);
@@ -144,13 +153,13 @@ async function callSheet(env, payload) {
     console.error('Apps Script:', err);
     throw new ApiError(502, 'ติดต่อ Google Sheet ไม่ได้ โปรดลองอีกครั้ง');
   }
-  if (data.status !== 'success') throw new ApiError(data.code === 'ALREADY_VOTED' ? 409 : 400, data.msg || 'Google Sheet ตอบกลับผิดพลาด');
+  if (data.status !== 'success') throw new ApiError({ ALREADY_VOTED: 409, VOTING_CLOSED: 403 }[data.code] || 400, data.msg || 'Google Sheet ตอบกลับผิดพลาด');
   return data;
 }
 
-function publicView({ options }) {
+function publicView({ options, closed }) {
   const visible = options.filter(o => !o.hidden).map(({ id, label, logo, suit, votes }) => ({ id, label, logo, suit, votes }));
-  return { options: visible, total: visible.reduce((sum, o) => sum + o.votes, 0) };
+  return { closed: closed === true, options: visible, total: visible.reduce((sum, o) => sum + o.votes, 0) };
 }
 
 const adminView = data => ({ ...publicView(data), all: data.options });
