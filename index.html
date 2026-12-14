@@ -1,203 +1,618 @@
-/**
- * API ตัวกลางระหว่างหน้าเว็บกับ Google Apps Script (Cloudflare Pages Functions)
- *
- * ค่าที่ต้องตั้งใน Cloudflare (ห้ามเขียนลงในโค้ด):
- *   APPS_SCRIPT_URL  ลิงก์ /exec ของ Apps Script
- *   API_SECRET       รหัสลับ ต้องตรงกับใน Apps Script
- *   ADMIN_PASSWORD   รหัสผ่านแอดมิน อย่างน้อย 10 ตัวอักษร
- *   IMGBB_API_KEY    คีย์ ImgBB สำหรับอัปโหลดรูป
- */
-const SESSION_HOURS = 8;
-const RESULT_CACHE_SECONDS = 5;
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
 
-class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
+  <title>โหวตตราโรงเรียนสำหรับเสื้อสูท</title>
 
-export async function onRequest({ request, env, params }) {
-  try {
-    for (const key of ['APPS_SCRIPT_URL', 'API_SECRET', 'ADMIN_PASSWORD']) {
-      if (!env[key]) throw new ApiError(500, `ยังไม่ได้ตั้งค่า ${key} ใน Cloudflare`);
+  <link rel="icon" type="image/png" href="./logo.png">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+  <style>
+    :root { --primary-green: #89C040; --primary-yellow: #FFB800; --text-dark: #2D3748; }
+    body { font-family: "IBM Plex Sans Thai", sans-serif; background: linear-gradient(135deg, #FAF4E1 0%, #E8F5E9 100%); color: var(--text-dark); min-height: 100vh; overflow-x: hidden; }
+
+    .vote-card { background: rgba(255, 255, 255, 0.95); border-radius: 24px; box-shadow: 0 10px 40px rgba(0,0,0,0.05); border: 1px solid rgba(255,255,255,0.8); backdrop-filter: blur(10px); min-width: 0; }
+    .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; width: 100%; padding: 12px; border: 2px solid #E2E8F0; border-radius: 16px; background: #fff; cursor: pointer; transition: all 0.2s; }
+    .choice:hover { border-color: var(--primary-green); transform: translateY(-3px); box-shadow: 0 5px 15px rgba(0,0,0,0.05); }
+    .choice:has(input:checked) { border-color: var(--primary-green); background: #F0F9E8; box-shadow: 0 0 0 2px rgba(137, 192, 64, 0.2); }
+    .choice:has(input:focus-visible) { outline: 3px solid rgba(137, 192, 64, 0.6); outline-offset: 2px; }
+    .choice input { accent-color: var(--primary-green); width: 22px; height: 22px; flex-shrink: 0; }
+    .choice-img-container { flex: 1 1 0; min-width: 0; height: 150px; position: relative; overflow: hidden; border-radius: 10px; border: 1px solid #f0f0f0; background: #f9f9f9; }
+    .photo-label { display: block; font-size: 12px; color: #64748b; text-align: center; margin-bottom: 4px; }
+    [data-zoom] { cursor: zoom-in; }
+    [data-zoom]:focus-visible { outline: 3px solid var(--primary-green); outline-offset: 2px; }
+    .choice-img { width: 100%; height: 100%; object-fit: contain; transition: transform 0.3s; }
+    .choice-img-container:hover .choice-img { transform: scale(1.05); }
+    .choice-img-container::after { position: absolute; bottom: 8px; right: 8px; background: rgba(0,0,0,0.7); color: white; padding: 4px 8px; border-radius: 6px; font-size: 12px; backdrop-filter: blur(4px); display: flex; align-items: center; content: '🔍 ขยาย'; }
+    .field { width: 100%; border: 2px solid #E2E8F0; border-radius: 12px; padding: 14px; transition: border-color 0.2s; font-size: 16px; }
+    .field:focus { outline: none; border-color: var(--primary-green); }
+    .btn-submit { background: var(--primary-green); color: white; transition: all 0.2s; }
+    .btn-submit:hover:not(:disabled) { background: #76A836; transform: translateY(-2px); box-shadow: 0 5px 15px rgba(137, 192, 64, 0.3); }
+    .btn-submit:disabled { opacity: 0.6; cursor: wait; }
+
+    .dashboard-view { display: none; background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); min-height: 100vh; color: #1f2937; padding: 20px; overflow-y: auto;}
+    .podium-container { display: flex; justify-content: center; align-items: flex-end; gap: 15px; margin-top: 40px; min-height: 420px; }
+    .mini-podium-container { display: flex; justify-content: center; align-items: flex-end; gap: 8px; min-height: 260px; margin-bottom: 20px; }
+
+    .podium-item { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; width: 28%; min-width: 0; position: relative; text-align: center; }
+    .mini-podium-container .podium-item { width: 32%; }
+    .podium-img { display: flex; gap: 6px; width: 100%; height: 190px; background: white; border-radius: 12px; padding: 8px; margin-bottom: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); z-index: 10; }
+
+    .podium-img button { flex: 1 1 0; min-width: 0; height: 100%; }
+    .podium-img img { width: 100%; height: 100%; object-fit: contain; }
+    @media (max-width: 639px) { .podium-container .podium-img { height: 170px; flex-direction: column; } .podium-container .podium-img button { min-height: 0; width: 100%; } }
+
+    .rank-1 .podium-img { border: 4px solid #FFD700; box-shadow: 0 15px 30px rgba(255, 215, 0, 0.3); }
+    .rank-2 .podium-img { border: 3px solid #C0C0C0; box-shadow: 0 10px 20px rgba(192, 192, 192, 0.4); }
+    .rank-3 .podium-img { border: 3px solid #CD7F32; box-shadow: 0 10px 20px rgba(205, 127, 50, 0.4); }
+
+    .podium-base { width: 100%; border-top-left-radius: 8px; border-top-right-radius: 8px; display: flex; flex-direction: column; justify-content: flex-start; align-items: center; padding-top: 10px; color: #111; font-weight: bold; position: relative; overflow: hidden; box-shadow: 0 -5px 15px rgba(0,0,0,0.05);}
+    .rank-1 .podium-base { height: 110px; background: linear-gradient(180deg, #FFD700 0%, #DAA520 100%); }
+    .rank-2 .podium-base { height: 80px; background: linear-gradient(180deg, #E8E8E8 0%, #B0C4DE 100%); }
+    .rank-3 .podium-base { height: 60px; background: linear-gradient(180deg, #FFB38A 0%, #CD853F 100%); }
+
+    .podium-rank-num { font-size: 2.5rem; line-height: 1; opacity: 0.9; color: #1f2937; text-shadow: 0 2px 4px rgba(255,255,255,0.6); }
+    .rank-1 .podium-rank-num { font-size: 3.5rem; }
+
+    .mini-podium-container .podium-img { height: 80px; margin-bottom: 8px; padding: 4px; }
+    .mini-podium-container .rank-1 .podium-img { height: 110px; }
+    .mini-podium-container .rank-1 .podium-base { height: 80px; }
+    .mini-podium-container .rank-2 .podium-base { height: 60px; }
+    .mini-podium-container .rank-3 .podium-base { height: 50px; }
+    .mini-podium-container .podium-rank-num { font-size: 1.5rem; }
+    .mini-podium-container .rank-1 .podium-rank-num { font-size: 1.9rem; }
+
+    .modal-overlay { animation: fadeIn 0.2s ease-out forwards; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
+
+    .admin-scroll::-webkit-scrollbar { width: 6px; }
+    .admin-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+  </style>
+</head>
+<body class="w-full relative">
+
+  <!-- Header -->
+  <header id="vote-header" class="w-full bg-white/90 backdrop-blur-md fixed top-0 left-0 z-40 border-b border-gray-200 shadow-sm transition-all">
+    <div class="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <img src="./logo.png" class="w-9 h-9 sm:w-11 sm:h-11 drop-shadow-sm object-contain shrink-0" alt="โลโก้โรงเรียน">
+        <h1 class="font-bold text-emerald-800 text-[14px] sm:text-lg tracking-wide leading-snug line-clamp-2">
+          โหวตตราโรงเรียนสำหรับเสื้อสูท โรงเรียนบางสะพานวิทยา
+        </h1>
+      </div>
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button type="button" onclick="switchView('dashboard')" aria-label="หน้าสรุปผล" class="text-xs sm:text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg transition flex items-center gap-1.5 font-medium border border-gray-200">
+          📊 <span class="hidden sm:inline">หน้าสรุปผล</span>
+        </button>
+        <button type="button" onclick="openAdmin()" aria-label="จัดการ (สำหรับแอดมิน)" class="text-xs sm:text-sm bg-gray-100 hover:bg-gray-200 text-gray-500 hover:text-yellow-600 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg transition flex items-center gap-1 font-medium border border-gray-200" title="สำหรับแอดมิน">
+          ⚙️ <span class="hidden sm:inline">จัดการ</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- หน้าจอโหวตหลัก -->
+  <div id="view-vote" class="w-full flex justify-center px-4 pt-24 pb-12 min-h-screen items-start">
+    <main class="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-6 sm:gap-8 items-start mx-auto">
+
+      <!-- ส่วนที่ 1: ผลโหวตปัจจุบัน -->
+      <section class="vote-card p-5 sm:p-8 flex flex-col w-full order-1 lg:order-2">
+        <div class="flex justify-between items-start mb-4 border-b border-gray-100 pb-4">
+          <div><h2 class="text-xl font-bold text-gray-800">ผลโหวตปัจจุบัน</h2></div>
+          <div class="text-right">
+            <span id="total-votes" class="block font-bold text-4xl text-[var(--primary-yellow)] leading-none pt-1">–</span>
+            <span class="text-xs text-gray-500 block mt-1">โหวตทั้งหมด</span>
+          </div>
+        </div>
+        <div id="mini-podium" class="mini-podium-container w-full"></div>
+        <div id="results-list" class="space-y-3 text-sm flex-grow max-h-[40vh] overflow-y-auto pr-1 mt-4"></div>
+      </section>
+
+      <!-- ส่วนที่ 2: ฟอร์มโหวต -->
+      <section class="vote-card p-5 sm:p-8 relative w-full flex flex-col order-2 lg:order-1">
+
+        <div id="loading" class="absolute inset-0 bg-white/90 backdrop-blur-sm z-10 flex flex-col items-center justify-center rounded-[24px]">
+          <div class="w-12 h-12 border-4 border-gray-100 border-t-[var(--primary-green)] rounded-full animate-spin"></div>
+          <p class="mt-4 text-gray-600 font-medium">กำลังโหลดข้อมูล...</p>
+        </div>
+
+        <div class="text-center mb-6">
+          <h2 id="form-title" class="text-2xl sm:text-3xl font-bold text-gray-800 tracking-tight">เลือกตราที่คุณชื่นชอบ</h2>
+          <p id="form-hint" class="text-gray-500 mt-2 text-sm">กรอกข้อมูลและเลือกตราโรงเรียน 1 แบบ • 1 คนโหวตได้ 1 ครั้งเท่านั้น</p>
+        </div>
+
+        <div id="closed-banner" class="hidden mb-6 p-5 text-center bg-amber-50 border border-amber-300 rounded-xl" role="status">
+          <p class="text-xl font-bold text-amber-800 leading-relaxed">🔒 ปิดโหวตแล้ว</p>
+          <p class="text-sm text-amber-800 mt-1">ขอบคุณทุกท่านที่ร่วมออกเสียง ดูผลคะแนนได้ที่ "ผลโหวตปัจจุบัน"</p>
+        </div>
+
+        <form id="vote-form" class="flex-grow flex flex-col">
+          <div id="voter-fields" class="grid sm:grid-cols-2 gap-4 mb-6">
+            <div>
+              <label for="first-name" class="block font-semibold mb-2 text-sm text-gray-700">ชื่อ <span class="font-normal text-gray-500">(ไม่ต้องใส่คำนำหน้า)</span></label>
+              <input id="first-name" class="field" type="text" autocomplete="given-name" minlength="2" maxlength="60" required>
+            </div>
+            <div>
+              <label for="last-name" class="block font-semibold mb-2 text-sm text-gray-700">นามสกุล</label>
+              <input id="last-name" class="field" type="text" autocomplete="family-name" minlength="2" maxlength="60" required>
+            </div>
+            <div class="sm:col-span-2">
+              <label for="voter-group" class="block font-semibold mb-2 text-sm text-gray-700">กลุ่มสาระการเรียนรู้</label>
+              <select id="voter-group" class="field bg-white" required><option value="">-- เลือกกลุ่มสาระการเรียนรู้ --</option></select>
+            </div>
+          </div>
+          <fieldset class="flex-grow min-w-0">
+            <legend class="font-semibold mb-3 text-sm text-gray-700">เลือกตราโรงเรียน <span class="font-normal text-gray-500">(กดที่รูปเพื่อขยาย)</span></legend>
+            <div id="dynamic-choices" class="grid sm:grid-cols-2 gap-4 max-h-[60vh] overflow-y-auto p-1"></div>
+          </fieldset>
+          <button id="submit-button" type="submit" class="btn-submit mt-6 w-full rounded-xl py-4 px-5 font-bold text-lg shadow-md">ส่งผลโหวต</button>
+        </form>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- หน้าจอ Dashboard -->
+  <div id="view-dashboard" class="dashboard-view w-full">
+    <div class="max-w-7xl mx-auto relative sm:pt-4 pb-10">
+
+      <div class="flex justify-end gap-3 mb-4 sm:mb-0 sm:absolute sm:top-0 sm:right-0 z-50">
+        <button type="button" onclick="toggleFullScreen()" class="bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 px-4 py-2 rounded-xl text-sm font-semibold transition shadow-sm">⛶ ขยายเต็มจอ</button>
+        <button type="button" onclick="switchView('vote')" class="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-semibold transition shadow-md">✕ ปิดหน้าโชว์ผล</button>
+      </div>
+
+      <div class="text-center mb-4 pt-4">
+        <img src="./logo.png" alt="โลโก้โรงเรียน" class="w-24 h-24 sm:w-28 sm:h-28 mx-auto mb-6 rounded-3xl shadow-[0_10px_25px_rgba(0,0,0,0.1)] border-[4px] border-white bg-white/60 backdrop-blur-sm object-contain p-1">
+        <h1 class="text-3xl sm:text-5xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-700 to-teal-500 tracking-wide drop-shadow-sm mb-3 !leading-relaxed py-1">
+          สรุปผลโหวตตราโรงเรียนแบบเรียลไทม์
+        </h1>
+        <p class="text-emerald-800 mt-2 text-lg sm:text-xl bg-white/70 inline-block px-6 py-3 rounded-full border border-emerald-100 backdrop-blur-md shadow-sm font-medium">
+          จำนวนผู้โหวตทั้งหมด: <span id="dash-total" class="text-emerald-600 font-bold text-3xl mx-2">–</span> คน
+        </p>
+        <p id="dash-status" class="text-sm text-gray-500 mt-3" role="status"></p>
+      </div>
+
+      <div id="dashboard-podium" class="podium-container max-w-4xl mx-auto mb-16"></div>
+
+      <div id="dashboard-rest" class="max-w-5xl mx-auto">
+        <h3 class="text-xl text-emerald-700 text-center mb-6 font-semibold flex items-center justify-center gap-4">
+          <span class="h-px bg-emerald-200 flex-grow"></span> อันดับที่เหลือ <span class="h-px bg-emerald-200 flex-grow"></span>
+        </h3>
+        <div id="dashboard-runners" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Modal ดูรูปขยาย -->
+  <div id="image-modal" class="fixed inset-0 bg-black/90 z-[60] hidden flex flex-col items-center justify-center gap-3 p-4 modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-caption" onclick="closeModal('image-modal')">
+    <button type="button" id="modal-close" aria-label="ปิดรูปขยาย" class="absolute top-4 right-4 w-11 h-11 text-xl text-white bg-white/20 hover:bg-white/30 rounded-full">✕</button>
+    <img id="modal-img" alt="" class="rounded-xl shadow-2xl w-[min(92vw,900px)] h-[78vh] object-contain bg-white">
+    <p id="modal-caption" class="text-white font-medium text-center"></p>
+  </div>
+
+  <!-- Modal ของระบบจัดการ (Admin) -->
+  <div id="admin-modal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-center justify-center p-4 modal-overlay" onclick="if (event.target === this) closeModal('admin-modal')">
+    <div class="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl relative max-h-[90vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+      <button type="button" onclick="closeModal('admin-modal')" aria-label="ปิด" class="absolute top-4 right-4 w-8 h-8 text-gray-500 bg-gray-100 rounded-full hover:bg-gray-200">✕</button>
+      <h2 id="admin-title" class="text-xl font-bold mb-4 flex items-center gap-2 text-gray-800">⚙️ ระบบจัดการ (Admin)</h2>
+
+      <div class="space-y-4 overflow-y-auto admin-scroll pr-2 flex-grow">
+        <button type="button" onclick="downloadCSV()" class="w-full bg-yellow-50 text-yellow-700 hover:bg-yellow-100 font-semibold py-3 rounded-xl border border-yellow-200 transition-all shadow-sm">
+          📥 ดาวน์โหลดสรุปผลโหวต (CSV)
+        </button>
+
+        <div class="flex items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200">
+          <div>
+            <p class="text-xs text-gray-500">สถานะการโหวต</p>
+            <p id="voting-status" class="font-bold leading-relaxed"></p>
+          </div>
+          <button type="button" id="btn-voting" onclick="toggleVoting()" class="text-white text-sm font-semibold px-4 py-2.5 rounded-lg transition-colors shrink-0"></button>
+        </div>
+
+        <div class="border-t border-gray-200 pt-4"></div>
+        <h3 class="font-bold text-gray-700">➕ เพิ่มแบบตราใหม่</h3>
+
+        <form id="add-option-form" class="space-y-3">
+          <div>
+            <input type="text" id="opt-name" aria-label="ชื่อแบบตรา" class="field !py-2 text-sm" placeholder="ระบุชื่อเรียก (เช่น ตราแบบที่ 1)" maxlength="100" required>
+          </div>
+
+          <fieldset class="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2 min-w-0">
+            <legend class="text-sm font-semibold text-gray-700 px-1">รูปที่ 1: ตราโรงเรียน</legend>
+            <label for="opt-logo-file" class="text-xs text-gray-600 block">อัปโหลดไฟล์ (ไม่เกิน 10 MB)</label>
+            <input type="file" id="opt-logo-file" accept="image/*" class="w-full text-sm p-1.5 border border-gray-300 rounded-lg cursor-pointer bg-white">
+            <label for="opt-logo-url" class="text-xs text-gray-600 block">หรือวางลิงก์รูปภาพ</label>
+            <input type="url" id="opt-logo-url" class="field !py-1.5 text-sm !border-gray-300" placeholder="https://..." pattern="https://.*" title="ลิงก์ต้องขึ้นต้นด้วย https://">
+          </fieldset>
+
+          <fieldset class="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2 min-w-0">
+            <legend class="text-sm font-semibold text-gray-700 px-1">รูปที่ 2: ตัวอย่างเสื้อสูท</legend>
+            <label for="opt-suit-file" class="text-xs text-gray-600 block">อัปโหลดไฟล์ (ไม่เกิน 10 MB)</label>
+            <input type="file" id="opt-suit-file" accept="image/*" class="w-full text-sm p-1.5 border border-gray-300 rounded-lg cursor-pointer bg-white">
+            <label for="opt-suit-url" class="text-xs text-gray-600 block">หรือวางลิงก์รูปภาพ</label>
+            <input type="url" id="opt-suit-url" class="field !py-1.5 text-sm !border-gray-300" placeholder="https://..." pattern="https://.*" title="ลิงก์ต้องขึ้นต้นด้วย https://">
+          </fieldset>
+
+          <button type="submit" id="btn-save-opt" class="btn-submit w-full py-2.5 rounded-xl font-bold text-sm shadow-md">เพิ่มเข้าระบบ</button>
+        </form>
+
+        <div class="border-t border-gray-200 pt-4 mt-4"></div>
+        <h3 class="font-bold text-gray-700">🛡️ จัดการแบบตรา</h3>
+        <p class="text-xs text-gray-500 !mt-1">แบบที่ซ่อนจะไม่แสดงและไม่ถูกนับ แต่คะแนนยังอยู่ นำกลับมาแสดงได้ทุกเมื่อ</p>
+        <div id="admin-options-list" class="space-y-2"></div>
+
+        <button type="button" onclick="logout()" class="w-full text-sm text-gray-500 hover:text-gray-700 underline py-2">ออกจากระบบแอดมิน</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const GREEN = '#89C040';
+    const REFRESH_MS = 5000;
+    // ถ้าแก้รายการนี้ ต้องแก้ GROUPS ใน Apps Script ให้ตรงกันด้วย
+    const GROUPS = [
+      'ผู้บริหาร', 'การงานอาชีพ', 'คณิตศาสตร์', 'ภาษาไทย', 'วิทยาศาสตร์และเทคโนโลยี', 'ศิลปะ', 'สังคมศึกษา',
+      'ภาษาต่างประเทศ', 'สุขศึกษาและพลศึกษา', 'แนะแนว', 'ครูชาวต่างประเทศ', 'เจ้าหน้าที่', 'พนักงานราชการทั่วไป',
+    ];
+    const BROKEN_IMG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#e2e8f0"/><text x="200" y="160" font-size="24" font-family="sans-serif" fill="#64748b" text-anchor="middle">ไม่พบรูปภาพ</text></svg>');
+
+    const $ = id => document.getElementById(id);
+    let options = [];        // แบบตราที่แสดงอยู่ เรียงตามลำดับในชีต
+    let total = 0;
+    let closed = false;      // ปิดโหวตแล้วหรือยัง
+    let formSignature = null;
+    let refreshTimer = null;
+
+    // ---------- ตัวช่วย ----------
+
+    // ข้อความจากชีตต้องผ่านฟังก์ชันนี้ก่อนใส่ลงหน้าเว็บเสมอ กันโค้ดแปลกปลอมทำงาน
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+    const imgSrc = url => esc(/^https?:\/\//i.test(url) ? url : BROKEN_IMG);
+
+    // ปุ่มรูปที่กดขยายได้
+    const photo = (url, caption, boxClass, imgClass = '') => `
+      <button type="button" data-zoom="${esc(caption)}" aria-label="ขยาย${esc(caption)}" class="${boxClass}">
+        <img src="${imgSrc(url)}" alt="" data-photo class="${imgClass}" loading="lazy">
+      </button>`;
+    const logoCaption = o => `ตราโรงเรียน: ${o.label}`;
+    const suitCaption = o => `ตัวอย่างเสื้อสูท: ${o.label}`;
+
+    async function api(path, { json, form, method } = {}) {
+      const init = { method: method || (json || form ? 'POST' : 'GET') };
+      if (json) { init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(json); }
+      if (form) init.body = form;
+      let res, data;
+      try {
+        res = await fetch('/api/' + path, init);
+        data = await res.json();
+      } catch { throw new Error('เชื่อมต่อระบบไม่ได้ โปรดตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง'); }
+      if (!res.ok) throw Object.assign(new Error(data.error || 'เกิดข้อผิดพลาด'), { status: res.status });
+      return data;
     }
-    const route = `${request.method} ${[].concat(params.path || []).join('/')}`;
 
-    switch (route) {
-      case 'GET results':       return await results(request, env);
-      case 'POST vote':         return await vote(request, env);
-      case 'POST login':        return await login(request, env);
-      case 'POST logout':       return reply({ ok: true }, 200, sessionCookie('', 0));
-      case 'GET admin':         await requireAdmin(request, env); return reply(adminView(await callSheet(env, { action: 'summary' })));
-      case 'POST options':      await requireAdmin(request, env); return await addOption(request, env);
-      case 'POST options/hide': await requireAdmin(request, env); return await setHidden(request, env);
-      case 'POST voting':       await requireAdmin(request, env); return await setClosed(request, env);
-      default: throw new ApiError(404, 'ไม่พบ API นี้');
+    const showBusy = title => { Swal.fire({ title, allowOutsideClick: false, allowEscapeKey: false, didOpen: () => Swal.showLoading() }); };
+    const showError = err => {
+      if (err.status === 401) closeModal('admin-modal');
+      return Swal.fire({ icon: 'error', title: 'เกิดข้อผิดพลาด', text: err.message, confirmButtonColor: GREEN });
+    };
+
+    // รูปที่โหลดไม่ขึ้น ให้แสดงรูปแทน
+    document.addEventListener('error', e => {
+      const img = e.target;
+      if (img.tagName === 'IMG' && img.dataset.photo !== undefined && img.src !== BROKEN_IMG) img.src = BROKEN_IMG;
+    }, true);
+
+    // ---------- สลับหน้าจอ ----------
+
+    function switchView(view) {
+      const dash = view === 'dashboard';
+      $('view-vote').style.display = dash ? 'none' : 'flex';
+      $('vote-header').classList.toggle('hidden', dash);
+      $('view-dashboard').style.display = dash ? 'block' : 'none';
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      window.scrollTo(0, 0);
+      if (dash) refreshLoop();
+      else if (document.fullscreenElement) document.exitFullscreen();
     }
-  } catch (err) {
-    if (err instanceof ApiError) return reply({ error: err.message }, err.status);
-    console.error(err);
-    return reply({ error: 'ระบบขัดข้อง โปรดลองอีกครั้ง' }, 500);
-  }
-}
 
-// ---------- ผู้โหวต ----------
+    // รอให้โหลดเสร็จก่อนค่อยนับเวลารอบใหม่ คำขอจะได้ไม่ซ้อนกันตอนเน็ตช้า
+    async function refreshLoop() {
+      const id = refreshTimer = setTimeout(() => {}, 0);
+      if (!document.hidden) await loadData();
+      if (refreshTimer === id) refreshTimer = setTimeout(refreshLoop, REFRESH_MS);
+    }
 
-async function results(request, env) {
-  const cached = await cache()?.match(cacheKey(request));
-  if (cached) return reply(await cached.json());
-  const view = publicView(await callSheet(env, { action: 'summary' }));
-  await cacheResults(request, view);
-  return reply(view);
-}
+    function toggleFullScreen() {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen?.();
+    }
 
-async function vote(request, env) {
-  const body = await readJson(request);
-  const data = await callSheet(env, {
-    action: 'vote',
-    firstName: String(body.firstName ?? ''),
-    lastName: String(body.lastName ?? ''),
-    group: String(body.group ?? ''),
-    optionId: String(body.optionId ?? ''),
-  });
-  const view = publicView(data);
-  await cacheResults(request, view);
-  return reply(view);
-}
-
-// ---------- แอดมิน ----------
-
-async function login(request, env) {
-  if (env.ADMIN_PASSWORD.length < 10) {
-    throw new ApiError(500, 'ADMIN_PASSWORD ใน Cloudflare ต้องยาวอย่างน้อย 10 ตัวอักษร');
-  }
-  const { password } = await readJson(request);
-  // เทียบลายเซ็นแทนข้อความตรงๆ เพื่อไม่ให้เดารหัสจากเวลาที่ใช้ตอบได้
-  if (!(await verify(env, 'login', await sign(env, 'login', String(password ?? '')), env.ADMIN_PASSWORD))) {
-    await new Promise(r => setTimeout(r, 1000));
-    throw new ApiError(401, 'รหัสผ่านไม่ถูกต้อง');
-  }
-  const expires = String(Date.now() + SESSION_HOURS * 3600_000);
-  const token = `${expires}.${await sign(env, 'session', expires)}`;
-  return reply({ ok: true }, 200, sessionCookie(token, SESSION_HOURS * 3600));
-}
-
-async function requireAdmin(request, env) {
-  const token = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)admin=([^;]+)/)?.[1] || '';
-  const [expires, signature] = token.split('.');
-  if (!signature || !(Number(expires) > Date.now()) || !(await verify(env, 'session', signature, expires))) {
-    throw new ApiError(401, 'กรุณาเข้าสู่ระบบแอดมิน');
-  }
-}
-
-async function addOption(request, env) {
-  const form = await request.formData();
-  const name = String(form.get('name') || '').trim();
-  if (!name) throw new ApiError(400, 'กรุณาระบุชื่อแบบตรา');
-
-  // แต่ละรูปส่งมาเป็นไฟล์ (logo / suit) หรือเป็นลิงก์ (logoUrl / suitUrl) ก็ได้
-  const sources = [['logo', 'รูปตราโรงเรียน'], ['suit', 'รูปตัวอย่างเสื้อสูท']].map(([field, label]) => {
-    const file = form.get(field);
-    const url = String(form.get(field + 'Url') || '').trim();
-    if (file && typeof file !== 'string' && file.size) return { file, label };
-    if (/^https:\/\//.test(url)) return { url };
-    throw new ApiError(400, url ? `ลิงก์${label}ต้องขึ้นต้นด้วย https://` : `กรุณาใส่${label}`);
-  });
-  const [logoUrl, suitUrl] = await Promise.all(sources.map(s => s.url ?? uploadImage(env, s.file, s.label)));
-
-  const data = await callSheet(env, { action: 'addOption', name, logoUrl, suitUrl });
-  await cacheResults(request, publicView(data));
-  return reply(adminView(data));
-}
-
-async function setHidden(request, env) {
-  const body = await readJson(request);
-  const data = await callSheet(env, {
-    action: 'setHidden', optionId: String(body.optionId ?? ''), hidden: body.hidden === true,
-  });
-  await cacheResults(request, publicView(data));
-  return reply(adminView(data));
-}
-
-async function setClosed(request, env) {
-  const { closed } = await readJson(request);
-  if (typeof closed !== 'boolean') throw new ApiError(400, 'ข้อมูลที่ส่งมาไม่ถูกต้อง');
-  const data = await callSheet(env, { action: 'setClosed', closed });
-  await cacheResults(request, publicView(data));
-  return reply(adminView(data));
-}
-
-async function uploadImage(env, file, label) {
-  if (!env.IMGBB_API_KEY) throw new ApiError(500, 'ยังไม่ได้ตั้งค่า IMGBB_API_KEY ใน Cloudflare โปรดใช้แบบวางลิงก์แทน');
-  if (!file.type.startsWith('image/')) throw new ApiError(400, `${label}ไม่ใช่ไฟล์รูปภาพ`);
-  if (file.size > MAX_IMAGE_BYTES) throw new ApiError(400, `${label}ต้องมีขนาดไม่เกิน 10 MB`);
-  const form = new FormData();
-  form.append('image', file);
-  const res = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(env.IMGBB_API_KEY)}`, { method: 'POST', body: form });
-  const data = await res.json().catch(() => null);
-  if (!data?.success) throw new ApiError(502, `ImgBB ไม่รับไฟล์${label} โปรดลองใช้แบบวางลิงก์แทน`);
-  return data.data.url;
-}
-
-// ---------- ตัวช่วย ----------
-
-async function callSheet(env, payload) {
-  let data;
-  try {
-    const res = await fetch(env.APPS_SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ ...payload, secret: env.API_SECRET }),
+    function closeModal(id) {
+      $(id).classList.add('hidden');
+      if (id === 'image-modal') { zoomOpener?.focus({ preventScroll: true }); zoomOpener = null; }
+    }
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || Swal.isVisible()) return;
+      closeModal($('image-modal').classList.contains('hidden') ? 'admin-modal' : 'image-modal');
     });
-    data = await res.json();
-  } catch (err) {
-    console.error('Apps Script:', err);
-    throw new ApiError(502, 'ติดต่อ Google Sheet ไม่ได้ โปรดลองอีกครั้ง');
-  }
-  if (data.status !== 'success') throw new ApiError({ ALREADY_VOTED: 409, VOTING_CLOSED: 403 }[data.code] || 400, data.msg || 'Google Sheet ตอบกลับผิดพลาด');
-  return data;
-}
 
-function publicView({ options, closed }) {
-  const visible = options.filter(o => !o.hidden).map(({ id, label, logo, suit, votes }) => ({ id, label, logo, suit, votes }));
-  return { closed: closed === true, options: visible, total: visible.reduce((sum, o) => sum + o.votes, 0) };
-}
+    // ---------- แสดงผล ----------
 
-const adminView = data => ({ ...publicView(data), all: data.options });
+    function applyResults(data) {
+      options = data.options;
+      total = data.total;
+      closed = data.closed === true;
+      $('total-votes').textContent = total;
+      $('dash-total').textContent = total;
+      $('dash-status').textContent = (closed ? '🔒 ปิดโหวตแล้ว • ' : '') + 'อัปเดตล่าสุด ' + new Date().toLocaleTimeString('th-TH');
+      renderForm();
+      renderResults();
+      $('loading').classList.add('hidden');
+    }
 
-// แคชผลโหวตสั้นๆ เพื่อไม่ให้คนเปิดพร้อมกันหลายเครื่องแล้ว Apps Script รับไม่ไหว
-const cache = () => globalThis.caches?.default;
-const cacheKey = request => new Request(new URL('/api/results', request.url));
-async function cacheResults(request, view) {
-  await cache()?.put(cacheKey(request), new Response(JSON.stringify(view), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${RESULT_CACHE_SECONDS}` },
-  }));
-}
+    function renderForm() {
+      // วาดใหม่เฉพาะเมื่อแบบตราเปลี่ยน ตัวเลือกที่กดค้างไว้จะได้ไม่หาย
+      $('closed-banner').classList.toggle('hidden', !closed);
+      $('voter-fields').classList.toggle('hidden', closed);
+      $('form-hint').classList.toggle('hidden', closed);
+      $('form-title').textContent = closed ? 'แบบตราโรงเรียน' : 'เลือกตราที่คุณชื่นชอบ';
+      $('submit-button').classList.toggle('hidden', closed || !options.length);
 
-async function readJson(request) {
-  const body = await request.json().catch(() => null);
-  if (!body || typeof body !== 'object') throw new ApiError(400, 'ข้อมูลที่ส่งมาไม่ถูกต้อง');
-  return body;
-}
+      const signature = closed + JSON.stringify(options.map(o => [o.id, o.label, o.logo, o.suit]));
+      if (signature === formSignature) return;
+      formSignature = signature;
+      const picked = document.querySelector('input[name="logo-choice"]:checked')?.value;
 
-const enc = new TextEncoder();
-const hmacKey = env => crypto.subtle.importKey(
-  'raw', enc.encode(`${env.API_SECRET}\n${env.ADMIN_PASSWORD}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+      $('dynamic-choices').innerHTML = options.map(o => `
+        <label class="choice group">
+          <div class="flex gap-2 w-full">
+            <div class="flex-1 min-w-0"><span class="photo-label">ตราโรงเรียน</span>${photo(o.logo, logoCaption(o), 'choice-img-container block w-full', 'choice-img')}</div>
+            <div class="flex-1 min-w-0"><span class="photo-label">ตัวอย่างเสื้อสูท</span>${photo(o.suit, suitCaption(o), 'choice-img-container block w-full', 'choice-img')}</div>
+          </div>
+          <div class="flex items-center gap-3 w-full mt-1 px-1">
+            <input type="radio" name="logo-choice" ${closed ? 'disabled class="hidden"' : ''} value="${esc(o.id)}" ${!closed && o.id === picked ? 'checked' : ''} required>
+            <span class="font-semibold text-gray-700 group-hover:text-gray-900 text-lg min-w-0 break-words">${esc(o.label)}</span>
+          </div>
+        </label>`).join('') || '<p class="text-gray-500 text-sm sm:col-span-2 text-center p-4 bg-gray-50 rounded-xl border border-gray-200">แอดมินยังไม่ได้ตั้งค่าตัวเลือก</p>';
+    }
 
-async function sign(env, purpose, value) {
-  const bytes = await crypto.subtle.sign('HMAC', await hmacKey(env), enc.encode(`${purpose}:${value}`));
-  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
-}
-async function verify(env, purpose, signature, value) {
-  if (!/^[0-9a-f]{64}$/.test(signature)) return false;
-  const bytes = Uint8Array.from(signature.match(/../g), h => parseInt(h, 16));
-  return crypto.subtle.verify('HMAC', await hmacKey(env), bytes, enc.encode(`${purpose}:${value}`));
-}
+    let zoomOpener = null;
+    document.addEventListener('click', e => {
+      const box = e.target.closest('[data-zoom]');
+      if (!box) return;
+      e.preventDefault();
+      zoomOpener = box;
+      $('modal-img').src = box.querySelector('img').src;
+      $('modal-img').alt = $('modal-caption').textContent = box.dataset.zoom;
+      $('image-modal').classList.remove('hidden');
+      $('modal-close').focus();
+    });
 
-const sessionCookie = (token, maxAge) =>
-  ({ 'Set-Cookie': `admin=${token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}` });
+    function renderResults() {
+      // คะแนนเท่ากันได้อันดับเดียวกัน
+      const ranked = options
+        .map(o => ({ ...o, rank: 1 + options.filter(x => x.votes > o.votes).length }))
+        .sort((a, b) => b.votes - a.votes);
+      const top = ranked.slice(0, 3), rest = ranked.slice(3);
 
-function reply(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers },
-  });
-}
+      const message = !options.length ? 'ยังไม่มีตัวเลือกให้โหวต' : !total ? 'ยังไม่มีคะแนนโหวต' : '';
+      $('mini-podium').innerHTML = message ? `<div class="text-gray-500 text-sm w-full text-center self-center">${message}</div>` : podium(top, false);
+      $('dashboard-podium').innerHTML = message ? `<div class="text-emerald-700 font-medium text-xl w-full text-center self-center bg-white/50 py-4 rounded-xl">${message}</div>` : podium(top, true);
+      $('dashboard-rest').classList.toggle('hidden', !!message || !rest.length);
+
+      $('results-list').innerHTML = message ? '' : rest.map(o => `
+        <div class="flex justify-between items-center gap-3 bg-gray-50 border border-gray-100 p-3 rounded-xl hover:bg-gray-100 transition">
+          <span class="flex items-center gap-2.5 min-w-0"><span class="w-6 h-6 shrink-0 bg-gray-200 text-gray-600 rounded-full flex items-center justify-center text-xs font-bold">${o.rank}</span><span class="text-gray-700 font-medium break-words min-w-0">${esc(o.label)}</span></span>
+          <strong class="text-gray-900 text-base shrink-0">${o.votes} โหวต</strong>
+        </div>`).join('');
+
+      $('dashboard-runners').innerHTML = message ? '' : rest.map(o => `
+        <div class="bg-white/80 backdrop-blur-sm border border-white rounded-xl p-3 flex flex-col items-center text-center shadow-sm">
+          <span class="bg-emerald-100 text-emerald-700 text-xs font-bold px-2 py-1 rounded mb-2 w-full text-left">อันดับ ${o.rank}</span>
+          <div class="w-full h-24 flex gap-1 bg-gray-50 rounded-lg p-1 mb-2 overflow-hidden border border-gray-100">${photo(o.logo, logoCaption(o), 'flex-1 min-w-0 h-full', 'w-full h-full object-contain')}${photo(o.suit, suitCaption(o), 'flex-1 min-w-0 h-full', 'w-full h-full object-contain')}</div>
+          <div class="text-gray-700 font-medium text-sm line-clamp-1 w-full leading-relaxed" title="${esc(o.label)}">${esc(o.label)}</div>
+          <div class="text-[var(--primary-green)] font-bold text-lg mt-1">${o.votes} โหวต</div>
+        </div>`).join('');
+    }
+
+    function podium([first, second, third], big) {
+      const size = big
+        ? { label: 'text-sm sm:text-xl mb-3 break-words leading-relaxed', votes: 'text-sm sm:text-2xl mb-4 px-3 sm:px-5 py-1.5 sm:py-2.5', crown: 'text-5xl sm:text-6xl mb-3' }
+        : { label: 'text-xs sm:text-sm mb-1 truncate leading-relaxed', votes: 'text-xs sm:text-sm mb-2 px-2 py-1', crown: 'text-3xl mb-1' };
+      return [second, first, third].map(o => !o ? '<div class="podium-item"></div>' : `
+        <div class="podium-item rank-${o.rank}">
+          ${o.rank === 1 ? `<div class="${size.crown} drop-shadow-md animate-bounce">👑</div>` : ''}
+          <div class="${size.label} text-gray-800 font-bold w-full px-1" title="${esc(o.label)}">${esc(o.label)}</div>
+          <div class="${size.votes} ${o.rank === 1 ? 'text-emerald-700 border-yellow-400' : 'text-gray-700 border-gray-200'} font-bold whitespace-nowrap bg-white rounded-full border shadow-sm">${o.votes} โหวต</div>
+          <div class="podium-img">${photo(o.logo, logoCaption(o), '')}${big ? photo(o.suit, suitCaption(o), '') : ''}</div>
+          <div class="podium-base"><span class="podium-rank-num">${o.rank}</span></div>
+        </div>`).join('');
+    }
+
+    async function loadData() {
+      try {
+        applyResults(await api('results'));
+      } catch (err) {
+        $('loading').classList.add('hidden');
+        if (formSignature !== null) { // มีข้อมูลเดิมอยู่แล้ว ให้แสดงต่อไปและบอกว่าอัปเดตไม่ได้
+          $('dash-status').textContent = '⚠️ อัปเดตไม่สำเร็จ กำลังลองใหม่...';
+          return;
+        }
+        $('submit-button').classList.add('hidden');
+        $('dash-status').textContent = err.message;
+        $('dynamic-choices').innerHTML = `
+          <div class="sm:col-span-2 text-center p-6 bg-red-50 rounded-xl border border-red-200">
+            <p class="text-red-700 mb-3">${esc(err.message)}</p>
+            <button type="button" onclick="retryLoad()" class="btn-submit px-5 py-2 rounded-lg font-semibold">ลองอีกครั้ง</button>
+          </div>`;
+      }
+    }
+    function retryLoad() { $('loading').classList.remove('hidden'); loadData(); }
+
+    // ---------- โหวต ----------
+
+    $('vote-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const choice = document.querySelector('input[name="logo-choice"]:checked');
+      if (!choice) return;
+      const clean = id => $(id).value.trim().replace(/\s+/g, ' ');
+      const vote = { firstName: clean('first-name'), lastName: clean('last-name'), group: $('voter-group').value, optionId: choice.value };
+      const picked = options.find(o => o.id === choice.value);
+
+      const ok = await Swal.fire({
+        title: 'ยืนยันการโหวต?', icon: 'question',
+        html: `<b>${esc(vote.firstName)} ${esc(vote.lastName)}</b><br>${esc(vote.group)}<br><br>เลือก: <b>${esc(picked.label)}</b><br><br>โหวตได้ 1 ครั้งเท่านั้น ยืนยันแล้วแก้ไขไม่ได้`,
+        showCancelButton: true, confirmButtonText: 'ยืนยันโหวต', cancelButtonText: 'กลับไปแก้ไข', confirmButtonColor: GREEN,
+      });
+      if (!ok.isConfirmed) return;
+
+      $('submit-button').disabled = true;
+      showBusy('กำลังบันทึกผลโหวต...');
+      try {
+        const data = await api('vote', { json: vote });
+        $('vote-form').reset();
+        applyResults(data);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        Swal.fire({ icon: 'success', title: 'โหวตเรียบร้อย!', text: 'ขอบคุณที่ร่วมออกเสียงครับ', confirmButtonColor: GREEN });
+      } catch (err) {
+        if (err.status === 409) Swal.fire({ icon: 'info', title: 'โหวตไปแล้ว', text: err.message, confirmButtonColor: GREEN });
+        else if (err.status === 403) {
+          loadData();
+          Swal.fire({ icon: 'info', title: 'ปิดโหวตแล้ว', text: err.message, confirmButtonColor: GREEN });
+        } else showError(err);
+      } finally { $('submit-button').disabled = false; }
+    });
+
+    // ---------- แอดมิน ----------
+
+    async function openAdmin() {
+      try {
+        showBusy('กำลังตรวจสอบสิทธิ์...');
+        showAdmin(await api('admin'));
+      } catch (err) {
+        if (err.status !== 401) return showError(err);
+        const result = await Swal.fire({
+          title: 'รหัสผ่านแอดมิน', input: 'password', inputPlaceholder: 'กรอกรหัสผ่าน',
+          showCancelButton: true, confirmButtonText: 'ยืนยัน', cancelButtonText: 'ยกเลิก', confirmButtonColor: GREEN,
+          showLoaderOnConfirm: true, allowOutsideClick: () => !Swal.isLoading(),
+          preConfirm: async password => {
+            try { await api('login', { json: { password } }); return await api('admin'); }
+            catch (e) { Swal.showValidationMessage(esc(e.message)); return false; }
+          },
+        });
+        if (result.value) showAdmin(result.value);
+      }
+    }
+
+    function showAdmin(data) {
+      Swal.close();
+      applyAdmin(data);
+      $('admin-modal').classList.remove('hidden');
+    }
+
+    async function toggleVoting() {
+      const closing = !closed;
+      const ok = await Swal.fire({
+        title: closing ? 'ปิดโหวต?' : 'เปิดโหวตอีกครั้ง?', icon: 'warning',
+        text: closing ? `ตอนนี้มี ${total} คะแนน เมื่อปิดแล้วจะไม่มีใครส่งคะแนนได้ แต่ยังดูผลได้ตามปกติ` : 'ผู้ที่ยังไม่เคยโหวตจะส่งคะแนนได้อีกครั้ง คะแนนเดิมยังอยู่ครบ',
+        showCancelButton: true, confirmButtonText: closing ? 'ปิดโหวต' : 'เปิดโหวต', cancelButtonText: 'ยกเลิก',
+        confirmButtonColor: closing ? '#dc2626' : GREEN, cancelButtonColor: '#9ca3af',
+      });
+      if (!ok.isConfirmed) return;
+      showBusy('กำลังบันทึก...');
+      try {
+        applyAdmin(await api('voting', { json: { closed: closing } }));
+        Swal.fire({ icon: 'success', title: closing ? 'ปิดโหวตแล้ว' : 'เปิดโหวตแล้ว', confirmButtonColor: GREEN, timer: 2000 });
+      } catch (err) { showError(err); }
+    }
+
+    function applyAdmin(data) {
+      applyResults(data);
+      $('voting-status').textContent = closed ? '🔒 ปิดโหวตแล้ว' : '🟢 กำลังเปิดโหวต';
+      $('btn-voting').textContent = closed ? 'เปิดโหวต' : 'ปิดโหวต';
+      for (const c of ['bg-red-600', 'hover:bg-red-700']) $('btn-voting').classList.toggle(c, !closed);
+      for (const c of ['bg-emerald-600', 'hover:bg-emerald-700']) $('btn-voting').classList.toggle(c, closed);
+      $('admin-options-list').innerHTML = data.all.map(o => `
+        <div class="flex justify-between items-center gap-2 bg-gray-50 p-2 rounded-lg border border-gray-200">
+          <div class="flex items-center gap-2 min-w-0 ${o.hidden ? 'opacity-50' : ''}">
+            ${photo(o.logo, logoCaption(o), 'w-9 h-9 shrink-0', 'w-full h-full object-contain rounded bg-white border border-gray-200')}${photo(o.suit, suitCaption(o), 'w-9 h-9 shrink-0', 'w-full h-full object-contain rounded bg-white border border-gray-200')}
+            <span class="text-sm font-semibold text-gray-700 truncate leading-relaxed">${esc(o.label)}</span>
+            <span class="text-xs text-gray-500 shrink-0">${o.votes} โหวต</span>
+          </div>
+          <button type="button" data-id="${esc(o.id)}" data-label="${esc(o.label)}" data-hide="${o.hidden ? '' : '1'}"
+            class="${o.hidden ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-700' : 'bg-red-100 hover:bg-red-200 text-red-700'} text-xs font-semibold px-3 py-2 rounded-lg transition-colors shrink-0">${o.hidden ? 'นำกลับมา' : 'ซ่อน'}</button>
+        </div>`).join('') || '<p class="text-sm text-gray-500 text-center py-2">ยังไม่มีแบบตรา</p>';
+    }
+
+    $('admin-options-list').addEventListener('click', async e => {
+      const btn = e.target.closest('button[data-id]');
+      if (!btn) return;
+      const hidden = !!btn.dataset.hide;
+      if (hidden) {
+        const ok = await Swal.fire({
+          title: 'ซ่อนแบบนี้?', icon: 'warning',
+          text: `"${btn.dataset.label}" จะหายไปจากหน้าโหวตและผลคะแนน ผู้ที่เลือกแบบนี้ไปแล้วจะโหวตใหม่ไม่ได้ (นำแบบนี้กลับมาได้ภายหลัง)`,
+          showCancelButton: true, confirmButtonColor: '#ef4444', cancelButtonColor: '#9ca3af', confirmButtonText: 'ซ่อน', cancelButtonText: 'ยกเลิก',
+        });
+        if (!ok.isConfirmed) return;
+      }
+      showBusy('กำลังบันทึก...');
+      try {
+        applyAdmin(await api('options/hide', { json: { optionId: btn.dataset.id, hidden } }));
+        Swal.fire({ icon: 'success', title: hidden ? 'ซ่อนแล้ว' : 'นำกลับมาแล้ว', confirmButtonColor: GREEN, timer: 2000 });
+      } catch (err) { showError(err); }
+    });
+
+    $('add-option-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const form = new FormData();
+      form.append('name', $('opt-name').value.trim());
+      for (const [field, label] of [['logo', 'รูปตราโรงเรียน'], ['suit', 'รูปตัวอย่างเสื้อสูท']]) {
+        const file = $(`opt-${field}-file`).files[0];
+        const url = $(`opt-${field}-url`).value.trim();
+        if (!file && !url) {
+          Swal.fire({ icon: 'warning', title: 'ข้อมูลไม่ครบ', text: `กรุณาอัปโหลดหรือวางลิงก์${label}`, confirmButtonColor: GREEN });
+          return;
+        }
+        if (file) form.append(field, file); else form.append(field + 'Url', url);
+      }
+
+      $('btn-save-opt').disabled = true;
+      showBusy('กำลังบันทึกลงระบบ...');
+      try {
+        applyAdmin(await api('options', { form }));
+        $('add-option-form').reset();
+        Swal.fire({ icon: 'success', title: 'เพิ่มตัวเลือกสำเร็จ!', confirmButtonColor: GREEN, timer: 2500 });
+      } catch (err) { showError(err); }
+      finally { $('btn-save-opt').disabled = false; }
+    });
+
+    async function logout() {
+      try { await api('logout', { method: 'POST' }); closeModal('admin-modal'); }
+      catch (err) { showError(err); }
+    }
+
+    function downloadCSV() {
+      // ' นำหน้าค่าที่ขึ้นต้นเหมือนสูตร กัน Excel รันเป็นสูตร
+      const cell = v => { v = String(v); return '"' + (/^[=+\-@\t\r]/.test(v) ? "'" + v : v).replace(/"/g, '""') + '"'; };
+      const rows = [['ID', 'ชื่อแบบตรา', 'จำนวนโหวต'], ...[...options].sort((a, b) => b.votes - a.votes).map(o => [o.id, o.label, o.votes])];
+      const blob = new Blob(['﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = 'สรุปผลโหวตตราโรงเรียน.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+
+    $('voter-group').insertAdjacentHTML('beforeend', GROUPS.map(g => `<option>${esc(g)}</option>`).join(''));
+    loadData();
+  </script>
+</body>
+</html>
